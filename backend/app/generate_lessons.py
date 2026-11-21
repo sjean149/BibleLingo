@@ -29,9 +29,17 @@ The teaching sits on top of the questions (prompt["teach"]), so it is read on th
   * review           two blanks from the previous rule, so rules keep coming back
   * comprehension    translate-a-verse and true/false questions about the passage, mixed in
 
-A "Key Words" lesson is also built for every chapter that has an entry in the vocabulary
-files (made by `python -m app.build_vocab`). It holds word -> English questions plus one
-`match` exercise (5 word pairs).
+Every lesson step opens with the chapter's key words, from the vocabulary files made by
+`python -m app.build_vocab` (there is no separate Key Words lesson any more):
+
+  * a "new words" card listing them (the first question's prompt["teach"])
+  * picture questions: "Which one means 'light'?" with four pictures to pick from
+    (prompt["images"] maps each option to its picture, from the VocabImage table)
+  * word -> meaning questions, showing the word's picture when it has one (prompt["image"])
+
+Both are ordinary multiple_choice exercises, so an older app without picture support still
+shows them as text. English lessons use the same words the other way round (the English
+word is taught, the learner's French or Spanish word is the meaning).
 
 The file has two halves: pure functions that build exercises (no database needed,
 easy to test) and a small database part at the bottom.
@@ -49,7 +57,7 @@ LANG_NAMES = {"fr": "French", "es": "Spanish", "en": "English"}
 # Book names per language (John -> Juan) live in services/bible_import.py so that the
 # importer, this script and the API all agree on them.
 from app.services.bible_import import local_book_name  # noqa: E402
-from app.services.journey import ENGLISH_ORDERS, PRACTICE_ORDER, VOCAB_ORDER  # noqa: E402
+from app.services.journey import ENGLISH_ORDERS, PRACTICE_ORDER  # noqa: E402
 from app.services.vocab_store import entries_for, load_vocab  # noqa: E402
 from app import grammar_en, grammar_es, grammar_fr  # noqa: E402
 
@@ -64,6 +72,11 @@ DEFAULT_UI = {
     "quick_check": "Quick check",
     "review": "Review: {fill}",
     "in_chapter": "In this chapter",
+    "words_label": "NEW WORDS",
+    "new_words": "New words in this chapter",
+    "words_body": "Tap a word to hear it. You'll meet them again when you read.",
+    "picture": 'Which one means "{word}"?',
+    "meaning": "Select the English translation",
 }
 
 # A "word" is letters, with an apostrophe or hyphen allowed inside (l'homme, peut-être).
@@ -317,29 +330,80 @@ def build_practice(rng, lang, ref_prefix, verses, vocab_words=None,
     return mixed + speak
 
 
-def build_key_words(rng, translations):
-    """translations: {word: english}. Word -> English multiple choice."""
-    items = [(w, e) for w, e in translations.items() if e]
-    out = []
-    for w, e in items:
-        others = [x[1] for x in items if x[1].lower() != e.lower()]
-        if len(others) < 3:
+# ---------------------------------------------------------------- key words (with pictures)
+
+def vocab_meaning(entry):
+    """The English meaning of a vocabulary entry, lower case: the key its picture is stored under."""
+    return " ".join(entry.get("translation", "").lower().split())
+
+
+def vocab_pairs(entries, english=False, limit=8):
+    """
+    (target, native, meaning) for the chapter's first `limit` vocabulary entries.
+    target is the word being learned, native its meaning in the learner's language, meaning the
+    English key of its picture. english=True turns them round for an English lesson: the English
+    word is learned and the French or Spanish word is the meaning.
+    """
+    out, targets, natives = [], set(), set()
+    for e in entries[:limit]:
+        meaning = vocab_meaning(e)
+        if not meaning or not e.get("word"):
             continue
-        out.append({
-            "type": "multiple_choice",
-            "prompt": {"text": w, "instruction": "Select the English translation"},
-            "answer": {"value": e, "distractors": rng.sample(others, 3)},
-        })
-    rng.shuffle(out)
-    if len(items) >= 5:
-        pairs = rng.sample(items, 5)
-        out.append({
-            "type": "match",
-            "prompt": {"instruction": "Match each word to its English translation",
-                       "pairs": [{"target": w, "native": e} for w, e in pairs]},
-            "answer": {"value": "see pairs in prompt"},
-        })
+        target, native = (meaning, e["word"]) if english else (e["word"], e["translation"])
+        if target.lower() in targets or native.lower() in natives:
+            continue  # two options that look the same would make a trick question
+        targets.add(target.lower())
+        natives.add(native.lower())
+        out.append((target, native, meaning))
     return out
+
+
+def build_vocab_questions(rng, pairs, images, ui, n_pictures=3, n_total=5):
+    """
+    The key-word questions that open a chapter's lesson: up to n_pictures "which picture is it?"
+    questions (needs at least 4 words with pictures), then word -> meaning questions until there
+    are n_total. The first question carries a card listing the new words. [] if under 4 words.
+
+    pairs:  from vocab_pairs()
+    images: {meaning: public picture link} (the VocabImage table)
+    ui:     DEFAULT_UI merged with the curriculum's own UI (the learner's language)
+    """
+    if len(pairs) < 4:
+        return []
+    with_pic = [p for p in pairs if images.get(p[2])]
+    questions, used = [], set()
+
+    if len(with_pic) >= 4:
+        for target, native, meaning in rng.sample(with_pic, min(n_pictures, len(with_pic))):
+            others = rng.sample([p for p in with_pic if p[0] != target], 3)
+            options = [(target, meaning)] + [(p[0], p[2]) for p in others]
+            questions.append({
+                "type": "multiple_choice",
+                "prompt": {
+                    "text": native,
+                    "instruction": ui["picture"].format(word=native),
+                    "audio": False,  # the word shown is in the learner's language
+                    "images": {t: images[m] for t, m in options},
+                },
+                "answer": {"value": target, "distractors": [p[0] for p in others]},
+            })
+            used.add(target)
+
+    rest = [p for p in pairs if p[0] not in used] + [p for p in pairs if p[0] in used]
+    for target, native, meaning in rest[:max(0, n_total - len(questions))]:
+        prompt = {"text": target, "instruction": ui["meaning"]}
+        if images.get(meaning):
+            prompt["image"] = images[meaning]
+        questions.append({
+            "type": "multiple_choice",
+            "prompt": prompt,
+            "answer": {"value": native,
+                       "distractors": rng.sample([p[1] for p in pairs if p[0] != target], 3)},
+        })
+
+    card = teach(ui["new_words"], ui["words_body"], [(t, n) for t, n, _ in pairs[:6]], kind="example",
+                 label=ui["words_label"])
+    return [with_teach(questions[0], card)] + questions[1:]
 
 
 # ---------------------------------------------------------------- grammar lessons (learn, then practice)
@@ -440,6 +504,11 @@ def concept_check(check, instruction):
     }
 
 
+def lesson_ui(curriculum):
+    """The lesson's instructions: English ones, replaced by the curriculum's own UI when it has one."""
+    return {**DEFAULT_UI, **(getattr(curriculum, "UI", None) or {})}
+
+
 def build_grammar(rng, curriculum, rule_index, ref_prefix, verses, known, n_fill=4, n_review=2,
                   n_translate=2, n_true_false=2):
     """
@@ -460,7 +529,7 @@ def build_grammar(rng, curriculum, rule_index, ref_prefix, verses, known, n_fill
     """
     rules, endings = curriculum.RULES, curriculum.VERB_ENDINGS
     own_ui = getattr(curriculum, "UI", None)  # set when the lesson is taught in the learner's language
-    ui = {**DEFAULT_UI, **(own_ui or {})}
+    ui = lesson_ui(curriculum)
     usable = [v for v in verses if 4 <= len(words(v[1])) <= 32 and len(words(v[2])) <= 45]
     for step in range(len(rules)):
         index = (rule_index + step) % len(rules)
@@ -570,12 +639,19 @@ def main():
     ap.add_argument("--seed", default="1", help="change to get a different random selection")
     args = ap.parse_args()
 
+    from sqlalchemy import inspect
+
     from app.database import SessionLocal
-    from app.models import Book, Chapter, Exercise, ExerciseType, LanguageCode, Lesson, LessonType, Verse
+    from app.models import Book, Chapter, Exercise, ExerciseType, LanguageCode, Lesson, LessonType, Verse, VocabImage
 
     db = SessionLocal()
-    vocab_files = {lang: load_vocab(lang) for lang in args.langs}
+    # English lessons use the French and Spanish word lists too (turned round), so load both.
+    vocab_files = {lang: load_vocab(lang) for lang in ("fr", "es")}
     missing_vocab = set()
+    # Pictures made by `python -m app.build_vocab --images` ({} until that has been run).
+    images = ({r.meaning: r.image_url for r in db.query(VocabImage)}
+              if inspect(db.get_bind()).has_table(VocabImage.__tablename__) else {})
+    print(f"{len(images)} vocabulary pictures available.")
 
     # Every word of the Bible in each language, so generated verb forms can be checked against real text.
     known = {lang: set() for lang in args.langs}
@@ -597,8 +673,8 @@ def main():
 
     def save(chapter, lang, order, title, ltype, exercises):
         nonlocal made, skipped, sample
-        # Generated lessons always use order VOCAB_ORDER (Key Words) and PRACTICE_ORDER (Verse Practice), and the
-        # hand-written ones use small numbers. Matching on order, not title, means renaming a
+        # Generated lessons use order PRACTICE_ORDER (or ENGLISH_ORDERS), and the hand-written ones use
+        # small numbers. (Order 90 was the old Key Words lesson; those rows are no longer made or shown.) Matching on order, not title, means renaming a
         # title later never creates duplicates.
         existing = db.query(Lesson).filter(
             Lesson.chapter_id == chapter.id, Lesson.lang == LanguageCode(lang), Lesson.order == order
@@ -638,20 +714,24 @@ def main():
             all_verses = db.query(Verse).filter(Verse.chapter_id == ch.id).all()
             for lang in args.langs:
                 # English: one grammar lesson per learner language, with that language's verses
-                # as the translation. (There is no Key Words step: its words would need translating.)
+                # as the translation. Its key words are that language's word list turned round.
                 if lang == "en":
                     for base, order in ENGLISH_ORDERS.items():
                         verses = verse_triples(all_verses, "en", native=base)
                         if not verses:
                             continue
                         curriculum = ENGLISH_CURRICULA[base]
+                        rng = random.Random(f"{args.seed}-{ch.id}-en-{base}")
                         rule, exercises = build_grammar(
-                            random.Random(f"{args.seed}-{ch.id}-en-{base}"), curriculum,
-                            (ch.chapter_number - 1) % len(curriculum.RULES),
+                            rng, curriculum, (ch.chapter_number - 1) % len(curriculum.RULES),
                             f"{book.name} {ch.chapter_number}", verses, known["en"])
                         if rule:
+                            pairs = vocab_pairs(entries_for(vocab_files[base], book.name, ch.chapter_number),
+                                                english=True)
+                            key_words = build_vocab_questions(rng, pairs, images, lesson_ui(curriculum))
                             save(ch, "en", order, f"{book.name} {ch.chapter_number} - Grammar: {rule['title']} - "
-                                                  f"English for {LANG_NAMES[base]} speakers", "sentence", exercises)
+                                                  f"English for {LANG_NAMES[base]} speakers", "sentence",
+                                 key_words + exercises)
                     continue
 
                 verses = verse_triples(all_verses, lang)
@@ -661,27 +741,26 @@ def main():
                 ref = f"{local_book_name(book.name, lang)} {ch.chapter_number}"
                 name = LANG_NAMES[lang]
 
-                # Key Words come from the vocabulary file made by `python -m app.build_vocab`.
+                # The key words open the lesson; they come from the vocabulary file made by
+                # `python -m app.build_vocab` (pictures from `--images`).
                 entries = entries_for(vocab_files[lang], book.name, ch.chapter_number)
-                if entries:
-                    kept = {e["word"]: e["translation"] for e in entries[:8]}
-                    save(ch, lang, VOCAB_ORDER, f"{ref} - Key Words - {name}", "vocab", build_key_words(rng, kept))
-                else:
+                if not entries:
                     missing_vocab.add(lang)
 
                 # The chapter's grammar rule (rules cycle through the chapters of a book).
                 curriculum = CURRICULA[lang]
+                key_words = build_vocab_questions(rng, vocab_pairs(entries), images, lesson_ui(curriculum))
                 rule, exercises = build_grammar(rng, curriculum, (ch.chapter_number - 1) % len(curriculum.RULES),
                                                 ref, verses, known[lang])
                 if rule:
                     save(ch, lang, PRACTICE_ORDER, f"{ref} - Grammar: {rule['title']} - {name}",
-                         "sentence", exercises)
+                         "sentence", key_words + exercises)
                     continue
 
                 # Blanks are taken from this chapter's vocabulary when it has one.
                 vocab_words = {e["word"].lower() for e in entries} or None
                 save(ch, lang, PRACTICE_ORDER, f"{ref} - Verse Practice - {name}", "sentence",
-                     build_practice(rng, lang, ref, verses, vocab_words))
+                     key_words + build_practice(rng, lang, ref, verses, vocab_words))
             if not args.dry_run:
                 db.commit()
 
@@ -689,8 +768,10 @@ def main():
     verb = "Would create" if args.dry_run else "Created"
     print(f"\n{verb} {made} lessons, skipped {skipped}.")
     if missing_vocab:
-        print(f"No Key Words for some chapters ({', '.join(sorted(missing_vocab))}): "
-              "run `python -m app.build_vocab` first, then this again.")
+        print(f"Some chapters have no key words ({', '.join(sorted(missing_vocab))}): "
+              "run `python -m app.build_vocab` first, then this again with --replace.")
+    if not images:
+        print("No vocabulary pictures yet: run `python -m app.build_vocab --images`, then this again with --replace.")
     if args.dry_run and sample:
         print("\nSample lesson (same shape as your seed JSON):")
         print(json.dumps(sample, ensure_ascii=False, indent=2)[:4000])

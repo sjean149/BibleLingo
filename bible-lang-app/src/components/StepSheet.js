@@ -7,20 +7,19 @@ import { SCENE_NAMES } from '../art/scenes';
 import { SceneBanner } from './SceneBackground';
 
 const STEP_INFO = {
-  vocab: { icon: 'school', title: 'Key words', blurb: 'Learn the most useful words in this chapter' },
   reading: { icon: 'book', title: 'Read and listen', blurb: 'Read the chapter, hear it, tap any phrase to translate' },
-  lesson: { icon: 'star', title: 'Practice the verses', blurb: 'Translate, fill in, reorder and speak' },
+  lesson: { icon: 'star', title: 'Practice the verses', blurb: 'Key words with pictures, then translate, fill in and speak' },
 };
 // Languages whose lesson step teaches a grammar rule (the others are still verse practice).
 const GRAMMAR_INFO = {
   icon: 'star',
-  title: 'Grammar lesson',
-  blurb: 'Optional: learn a rule, then use it in the verses you just read',
+  title: 'Words and grammar',
+  blurb: 'Optional: learn the key words with pictures and a grammar rule before you read',
 };
 const GRAMMAR_LANGS = ['es', 'fr', 'en'];
-const NEEDS_HEARTS = ['vocab', 'lesson']; // reading never costs hearts
+const NEEDS_HEARTS = ['lesson']; // reading never costs hearts
 
-// The panel that slides up when a level is tapped: its three steps, in order.
+// The panel that slides up when a level is tapped: its steps, in order.
 export default function StepSheet({
   visible,
   title,
@@ -51,8 +50,7 @@ export default function StepSheet({
           ) : null}
           <Text style={styles.title}>{title}</Text>
 
-          {/* English has no Key Words step. */}
-          {STEPS.filter((step) => lang !== 'en' || step !== 'vocab').map((step, i) => {
+          {STEPS.map((step, i) => {
             const info = step === 'lesson' && GRAMMAR_LANGS.includes(lang) ? GRAMMAR_INFO : STEP_INFO[step];
             const exists = available.includes(step);
             const finished = done.includes(step);

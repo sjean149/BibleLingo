@@ -27,6 +27,10 @@ class Settings(BaseSettings):
     # Bible Brain (Faith Comes By Hearing), used by app.fetch_bible_brain_audio for the French recordings.
     bible_brain_api_key: str = ""
 
+    # Cloudflare Workers AI, used by `app.build_vocab --images` to draw one picture per vocab word.
+    cloudflare_account_id: str = ""
+    cloudflare_api_token: str = ""
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",

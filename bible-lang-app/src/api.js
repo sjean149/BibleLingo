@@ -111,7 +111,7 @@ export function fetchChapterAudio(chapterId, lang) {
   return apiGet(`/chapters/${chapterId}/audio?lang=${lang}`);
 }
 
-// Every book with its chapters and the ids of each chapter's three steps (the path screen).
+// Every book with its chapters and the ids of each chapter's steps (the path screen).
 export function fetchJourney(lang, base) {
   return apiGet(`/journey?lang=${lang}${base ? `&base=${base}` : ''}`);
 }

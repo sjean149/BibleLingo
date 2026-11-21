@@ -7,7 +7,9 @@ Pure functions only (no FastAPI, no database session), so the logic is easy to t
 from app.services.bible_import import NEW_TESTAMENT, local_book_name
 
 # Generated lessons are tagged by their `order` number. Hand-written lessons use small numbers.
-VOCAB_ORDER = 90      # "Key Words" step
+# The old "Key Words" step. New lessons put the key words inside the lesson step instead and the
+# current app ignores vocab_lesson_id; it is still sent for app builds already on phones.
+VOCAB_ORDER = 90
 PRACTICE_ORDER = 91   # "Verse Practice" step
 
 # English is taught in the learner's language, so its lesson step has one lesson per language.

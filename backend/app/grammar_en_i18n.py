@@ -21,6 +21,11 @@ UI = {
         "true_false": "¿Es correcta esta traducción?",
         "new_rule": "REGLA NUEVA",
         "in_chapter": "En este capítulo",
+        "words_label": "PALABRAS NUEVAS",
+        "new_words": "Palabras nuevas del capítulo",
+        "words_body": "Toca una palabra para oírla. Las volverás a ver al leer.",
+        "picture": "¿Cuál significa «{word}»?",
+        "meaning": "Elige la traducción al español",
     },
     "fr": {
         "quick_check": "Vérification rapide",
@@ -29,6 +34,11 @@ UI = {
         "true_false": "Cette traduction est-elle correcte ?",
         "new_rule": "NOUVELLE RÈGLE",
         "in_chapter": "Dans ce chapitre",
+        "words_label": "NOUVEAUX MOTS",
+        "new_words": "Nouveaux mots du chapitre",
+        "words_body": "Touche un mot pour l'entendre. Tu les retrouveras en lisant.",
+        "picture": "Lequel veut dire « {word} » ?",
+        "meaning": "Choisis la traduction en français",
     },
 }
 

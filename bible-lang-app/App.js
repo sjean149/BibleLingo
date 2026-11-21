@@ -101,8 +101,7 @@ function Root() {
               if (step === 'reading') {
                 setScreen({ name: 'reading', title: `${unit.display_name} ${level.chapter_number}`, chapterId, lang, scene, back: HOME });
               } else {
-                const lessonId = step === 'vocab' ? level.vocab_lesson_id : level.practice_lesson_id;
-                setScreen({ name: 'lesson', lessonId, chapterId, step, lang, scene, back: HOME });
+                setScreen({ name: 'lesson', lessonId: level.practice_lesson_id, chapterId, step, lang, scene, back: HOME });
               }
             }}
           />

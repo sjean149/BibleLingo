@@ -103,6 +103,23 @@ class Word(Base):
     audio_url = Column(String, nullable=True)
 
 
+class VocabImage(Base):
+    """
+    One picture per English meaning ("light", "son"), shared by every language and chapter,
+    so "lumière" and "luz" show the same image. Made by `python -m app.build_vocab --images`:
+    the picture is drawn by Cloudflare Workers AI and stored in the public Supabase Storage
+    bucket vocab_images; image_url is its public link. generate_lessons reads this table to
+    put pictures in the vocabulary questions.
+    """
+    __tablename__ = "vocab_images"
+
+    id = Column(Integer, primary_key=True)
+    meaning = Column(String, unique=True, index=True, nullable=False)  # English, lower case
+    image_url = Column(String, nullable=False)
+    prompt = Column(Text, nullable=True)  # what the model was asked to draw
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+
 class Lesson(Base):
     __tablename__ = "lessons"
 

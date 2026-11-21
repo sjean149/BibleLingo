@@ -16,14 +16,16 @@ itself, tap-to-translate on any phrase, and real recorded audio for every Spanis
 
 ## What it does
 
-- **A path through the Bible.** Each book is a unit and each chapter a level with three steps:
-  **Key Words**, **Verse Practice**, then **Read & Listen**.
+- **A path through the Bible.** Each book is a unit and each chapter a level with two steps:
+  **Words & Grammar** (the chapter's key words with pictures, then a grammar rule), then
+  **Read & Listen**.
 - **Lessons built from the text, not written by hand.** Because every verse exists in English,
   Spanish and French (matched by verse number), exercises can be generated automatically:
   pick the right translation, fill in the blank, put the words in order, true/false, match pairs.
 - **Key Words that are actually useful.** Vocabulary is chosen from each chapter, then filtered to
   words that are also common in everyday Spanish/French, so learners study *casa* rather than rare
-  biblical terms.
+  biblical terms. Each word gets a picture (drawn once by Cloudflare Workers AI and stored in
+  Supabase), used in "which picture is it?" questions.
 - **Read & Listen.** The full chapter in the language being learned. Tap one word, then another,
   to select a phrase and translate it. Spanish chapters play a real recording, with a progress
   bar and a "back 10 seconds" button; other languages fall back to the device's text-to-speech.

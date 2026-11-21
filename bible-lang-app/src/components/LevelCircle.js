@@ -9,9 +9,9 @@ const SIZE = 92;
 const CENTER = SIZE / 2;
 const RING_RADIUS = 41;
 const STROKE = 8;
-const SEGMENTS = ringSegments(3, 24); // one arc per step: vocab, lesson, reading
+const SEGMENTS = ringSegments(STEPS.length, 24); // one arc per step: lesson, reading
 
-// One chapter on the path: a button wrapped in a ring of three arcs.
+// One chapter on the path: a button wrapped in a ring of arcs, one per step.
 // An arc lights up in the unit's colour when its step is finished.
 export default function LevelCircle({ number, status, available, done, color, onPress }) {
   const locked = status === 'locked';

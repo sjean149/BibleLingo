@@ -17,15 +17,29 @@ Run from the backend folder (venv active). One-time setup:  pip install wordfreq
   python -m app.build_vocab --books John               # build John (translates with Google)
   python -m app.build_vocab                            # all books, French + Spanish
   python -m app.build_vocab --refresh --books John     # redo chapters that are already in the file
+  python -m app.build_vocab --books John --images      # also draw a picture for each word (see below)
 
 Chapters already in the file are skipped, so your hand edits to the JSON are kept.
-Then run `python -m app.generate_lessons` to turn the words into Key Words lessons.
+Then run `python -m app.generate_lessons` to put the words into each chapter's grammar lesson.
+
+Pictures (--images): one per English meaning, shared by French and Spanish ("lumière" and "luz"
+both show "light"). Each is drawn by Cloudflare Workers AI (FLUX.1 schnell), uploaded to the public
+Supabase Storage bucket vocab_images, and saved as a VocabImage row (meaning -> public link).
+Words that already have a picture are skipped, so re-runs only draw new words, and --images also
+covers chapters that are already in the file. --max-images caps how many one run draws.
+Needs in backend/.env: CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_API_TOKEN, SUPABASE_URL, SUPABASE_SERVICE_KEY.
 """
 import argparse
+import base64
+import hashlib
 import json
+import re
+import urllib.error
+import urllib.parse
+import urllib.request
 from pathlib import Path
 
-from app.generate_lessons import STOPWORDS, WORD_RE, clean, strip_accents, verse_triples
+from app.generate_lessons import STOPWORDS, WORD_RE, clean, strip_accents, verse_triples, vocab_meaning
 from app.services.vocab_store import entries_for, load_vocab, save_vocab, set_entries
 
 DEFAULT_MIN_ZIPF = 3.0  # Zipf scale: 3 = about 1 use per million words, 5 = very common
@@ -140,6 +154,128 @@ class Translator:
         return {w: self.cache[f"{lang}:{w}"] for w in words}
 
 
+# ---------------------------------------------------------------- pictures (Cloudflare -> Supabase)
+
+FLUX_URL = "https://api.cloudflare.com/client/v4/accounts/{account}/ai/run/@cf/black-forest-labs/flux-1-schnell"
+IMAGE_BUCKET = "vocab_images"  # public Supabase Storage bucket, made on the first upload
+
+
+def image_prompt(meaning):
+    """What to ask the model to draw for one English meaning."""
+    return (f"A simple, friendly flat illustration of '{meaning}', one clear subject in the centre, "
+            "soft colours, plain light background, no text, no letters, no words")
+
+
+def image_file_name(meaning):
+    """'the one' -> 'the-one-1a2b3c.jpg'. Safe in a URL; the short hash keeps every meaning distinct."""
+    slug = re.sub(r"[^a-z0-9]+", "-", strip_accents(meaning).lower()).strip("-")[:60] or "word"
+    return f"{slug}-{hashlib.md5(meaning.encode('utf-8')).hexdigest()[:6]}.jpg"
+
+
+def generate_image(prompt):
+    """Ask Cloudflare Workers AI (FLUX.1 schnell) for one picture. Returns the JPEG bytes."""
+    from app.config import settings
+
+    if not settings.cloudflare_account_id or not settings.cloudflare_api_token:
+        raise SystemExit("Set CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN in backend/.env (see env.example).")
+    request = urllib.request.Request(
+        FLUX_URL.format(account=settings.cloudflare_account_id),
+        data=json.dumps({"prompt": prompt, "steps": 4}).encode("utf-8"),
+        headers={"Authorization": f"Bearer {settings.cloudflare_api_token}", "Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=120) as response:
+            body = response.read()
+            if response.headers.get_content_type().startswith("image/"):
+                return body  # some models answer with the image itself
+    except urllib.error.HTTPError as err:
+        detail = err.read().decode("utf-8", "replace")[:300]
+        if err.code in (401, 403):
+            raise SystemExit(f"Cloudflare refused the token ({err.code}). Check CLOUDFLARE_API_TOKEN. {detail}")
+        raise RuntimeError(f"Cloudflare error {err.code}: {detail}")
+    data = json.loads(body.decode("utf-8"))
+    if not data.get("success", True) or not (data.get("result") or {}).get("image"):
+        raise RuntimeError(f"Cloudflare sent no image: {data.get('errors') or data}")
+    return base64.b64decode(data["result"]["image"])  # the picture comes back as base64 text
+
+
+def _storage(path, body=None, headers=None, method="POST"):
+    """One Supabase Storage API call with the service key (same headers as app.import_audio)."""
+    from app.config import settings
+    from app.import_audio import _storage_headers
+
+    request = urllib.request.Request(
+        f"{settings.supabase_url.rstrip('/')}/storage/v1/{path}",
+        data=body, headers={**_storage_headers(), **(headers or {})}, method=method,
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=120) as response:
+            return json.loads(response.read().decode("utf-8") or "null")
+    except urllib.error.HTTPError as err:
+        raise RuntimeError(f"Supabase Storage error {err.code}: {err.read().decode('utf-8', 'replace')[:300]}")
+
+
+def ensure_image_bucket():
+    """Make the public bucket if it doesn't exist yet (the app loads the pictures from public links)."""
+    if any(b["id"] == IMAGE_BUCKET for b in _storage("bucket", method="GET")):
+        return
+    _storage("bucket", json.dumps({"id": IMAGE_BUCKET, "name": IMAGE_BUCKET, "public": True}).encode("utf-8"))
+    print(f"Created the public Supabase bucket {IMAGE_BUCKET}.")
+
+
+def upload_image(name, jpeg):
+    """Put one picture in the bucket (replacing a file of the same name). Returns its public link."""
+    from app.import_audio import public_url
+
+    _storage(f"object/{IMAGE_BUCKET}/{urllib.parse.quote(name)}", jpeg,
+             {"Content-Type": "image/jpeg", "x-upsert": "true", "cache-control": "max-age=31536000"})
+    return public_url(IMAGE_BUCKET, name)
+
+
+class ImageMaker:
+    """Draws, uploads and records the pictures for one run, skipping meanings that already have one."""
+
+    def __init__(self, db, max_images):
+        from app.models import VocabImage
+
+        VocabImage.__table__.create(bind=db.get_bind(), checkfirst=True)  # new table on an older database
+        self.db = db
+        self.max_images = max_images
+        self.have = {row.meaning: row.image_url for row in db.query(VocabImage)}
+        self.made = self.failed = 0
+        self.full = False
+        self._bucket_ready = False
+
+    def add(self, entries):
+        from app.models import VocabImage
+
+        for entry in entries:
+            meaning = vocab_meaning(entry)  # the same key generate_lessons looks pictures up by
+            if not meaning or meaning in self.have:
+                continue
+            if self.made >= self.max_images:
+                self.full = True
+                return
+            if not self._bucket_ready:
+                ensure_image_bucket()
+                self._bucket_ready = True
+            prompt = image_prompt(meaning)
+            try:
+                url = upload_image(image_file_name(meaning), generate_image(prompt))
+            except RuntimeError as err:  # one bad picture shouldn't stop the run
+                self.failed += 1
+                print(f"    picture for '{meaning}' FAILED: {err}")
+                if self.failed >= 5:
+                    raise SystemExit("5 pictures failed; stopping. Fix the problem above and run again.")
+                continue
+            self.db.add(VocabImage(meaning=meaning, image_url=url, prompt=prompt))
+            self.db.commit()  # saved one by one, so an interruption keeps what was made
+            self.have[meaning] = url
+            self.made += 1
+            print(f"    picture: {meaning}")
+
+
 # ---------------------------------------------------------------- main
 
 def get_zipf():
@@ -159,6 +295,9 @@ def main():
     ap.add_argument("--min-zipf", type=float, default=DEFAULT_MIN_ZIPF, help="how common a word must be (default 3.0)")
     ap.add_argument("--per-chapter", type=int, default=10, help="words to keep per chapter (default 10)")
     ap.add_argument("--max-chars", type=int, default=150000, help="Google Translate character budget for this run")
+    ap.add_argument("--images", action="store_true",
+                    help="also draw a picture for each word that has none yet (Cloudflare -> Supabase)")
+    ap.add_argument("--max-images", type=int, default=50, help="most pictures to draw in this run (default 50)")
     args = ap.parse_args()
 
     zipf = get_zipf()
@@ -176,6 +315,7 @@ def main():
         raise SystemExit("No matching books found. Did you run `python -m app.import_gospels`?")
 
     translator = None if args.dry_run else Translator(args.max_chars)
+    images = ImageMaker(db, args.max_images) if args.images and not args.dry_run else None
     files = {lang: load_vocab(lang) for lang in args.langs}
     built = skipped = short = 0
 
@@ -185,8 +325,11 @@ def main():
             for ch in chapters:
                 all_verses = db.query(Verse).filter(Verse.chapter_id == ch.id).all()
                 for lang in args.langs:
-                    if entries_for(files[lang], book.name, ch.chapter_number) and not args.refresh:
+                    existing = entries_for(files[lang], book.name, ch.chapter_number)
+                    if existing and not args.refresh:
                         skipped += 1
+                        if images and not images.full:
+                            images.add(existing)  # pictures for a chapter built in an earlier run
                         continue
                     verses = verse_triples(all_verses, lang)
                     candidates = select_candidates(lang, verses, args.per_chapter + 8, args.min_zipf, zipf)
@@ -206,6 +349,8 @@ def main():
                         print(f"  {label}: only {len(entries)} usable words (too few for a Key Words lesson)")
                     else:
                         print(f"  {label}: {len(entries)} words")
+                    if images and not images.full:
+                        images.add(entries)
             if not args.dry_run:  # save after every book so an interruption loses little
                 for lang in args.langs:
                     save_vocab(lang, files[lang])
@@ -213,11 +358,16 @@ def main():
         db.close()
 
     if args.dry_run:
-        print("\nDry run: nothing written, no Google calls made.")
+        print("\nDry run: nothing written, no Google or Cloudflare calls made.")
         return
     print(f"\nBuilt {built} chapter word lists ({short} with fewer than 5 words), skipped {skipped} already in the files.")
     print(f"Google Translate characters used this run: {translator.used}")
-    print("Files are in backend/app/vocab_data/. Next: python -m app.generate_lessons")
+    if images:
+        print(f"Pictures drawn this run: {images.made} (failed: {images.failed}); "
+              f"{len(images.have)} words have a picture in total.")
+        if images.full:
+            print(f"Stopped drawing at --max-images {args.max_images}. Run the same command again for the rest.")
+    print("Files are in backend/app/vocab_data/. Next: python -m app.generate_lessons --replace")
 
 
 if __name__ == "__main__":

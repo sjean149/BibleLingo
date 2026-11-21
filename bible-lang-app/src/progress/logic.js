@@ -6,7 +6,7 @@
 //     lang: 'fr',
 //     hearts: 5,
 //     heartsUpdatedAt: 1760000000000,         // when the refill clock last started or ticked
-//     steps: { 'fr:123': ['vocab', 'lesson'] }, // finished steps, per language and chapter id
+//     steps: { 'fr:123': ['lesson', 'reading'] }, // finished steps, per language and chapter id
 //     days: ['2026-10-17', '2026-10-18'],       // every day the learner finished a step
 //     last: { fr: 123 },                        // chapter the learner last worked on, per language
 //     premium: false,                           // unlimited hearts (set once payments are connected)
@@ -106,12 +106,12 @@ export function resetProgress(state, now) {
   return { ...createInitialState(now), lang: state.lang, premium: !!state.premium, speed: state.speed ?? 1, base: state.base ?? null };
 }
 
-// Which of the three steps exist for this level (a level only has what the data provides).
+// Which of the steps exist for this level (a level only has what the data provides), in STEPS order.
+// The server still sends vocab_lesson_id for older app builds; this app ignores it.
 export function availableSteps(level) {
   const out = [];
-  if (level.vocab_lesson_id) out.push('vocab');
-  if (level.has_text) out.push('reading');
   if (level.practice_lesson_id) out.push('lesson');
+  if (level.has_text) out.push('reading');
   return out;
 }
 
@@ -121,8 +121,8 @@ export function levelProgress(state, lang, level) {
   return { available, done, complete: available.length > 0 && done.length === available.length };
 }
 
-// Key words come first, then reading, then the lesson (which waits for both, and is optional:
-// reading alone opens the next chapter). Reading is always open within an open chapter.
+// The lesson comes first, then reading. Both are open within an open chapter: the lesson is
+// optional (reading alone opens the next chapter), and reading never waits for it.
 export function isStepUnlocked(state, lang, level, step, unlockAll = UNLOCK_EVERYTHING) {
   if (unlockAll) return true;
   if (step === 'reading') return true; // reading is free and never waits for the other steps
