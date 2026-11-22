@@ -15,7 +15,7 @@ One file per language, shaped like this and safe to edit by hand:
       }
     }
 
-`build_vocab` writes these files; `generate_lessons` reads them to make the Key Words lessons.
+`build_vocab` writes these files; `generate_lessons` reads them for the word questions that open each lesson.
 No database code and no third-party imports, so both can use it freely.
 """
 import json

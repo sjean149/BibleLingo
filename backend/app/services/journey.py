@@ -1,16 +1,14 @@
 """
 Builds the data the path screen needs: 27 units (one per book), each with one level per chapter,
-and for every level the ids of its three steps.
+and for every level what its two steps need: the lesson id (key words and grammar) and whether
+the chapter has text to read.
 
 Pure functions only (no FastAPI, no database session), so the logic is easy to test.
 """
 from app.services.bible_import import NEW_TESTAMENT, local_book_name
 
 # Generated lessons are tagged by their `order` number. Hand-written lessons use small numbers.
-# The old "Key Words" step. New lessons put the key words inside the lesson step instead and the
-# current app ignores vocab_lesson_id; it is still sent for app builds already on phones.
-VOCAB_ORDER = 90
-PRACTICE_ORDER = 91   # "Verse Practice" step
+PRACTICE_ORDER = 91   # the lesson step: key words with pictures, then the grammar rule
 
 # English is taught in the learner's language, so its lesson step has one lesson per language.
 ENGLISH_ORDERS = {"es": 92, "fr": 93}
@@ -48,7 +46,6 @@ def build_journey(lang, books, chapters, lessons, text_chapter_ids, practice_ord
             levels.append({
                 "chapter_id": c.id,
                 "chapter_number": c.chapter_number,
-                "vocab_lesson_id": ids.get(VOCAB_ORDER),
                 "practice_lesson_id": ids.get(practice_order),
                 "has_text": c.id in text_chapter_ids,
             })

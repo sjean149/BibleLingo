@@ -97,10 +97,12 @@ Each lesson has an `order` number that says what it is:
 
 | `order` | Lesson |
 |---|---|
-| 90 | Key Words |
-| 91 | Grammar lesson (Spanish, French) |
+| 91 | Words and grammar (Spanish, French) |
 | 92 | English for Spanish speakers |
 | 93 | English for French speakers |
+
+(Number 90 used to be a separate Key Words lesson. The key words are part of every lesson now, and
+`generate_lessons --replace` deletes the old ones.)
 
 Using numbers meant no database change was needed. The generator asks for the verses in pairs:
 
@@ -169,11 +171,17 @@ python -m app.generate_lessons --replace --langs en
 
 ---
 
+## Key words in English lessons
+
+English lessons open with key words too. They reuse the French and Spanish word lists turned
+round: the English word is the one being learned, and the learner's own word is the answer. So
+nothing extra has to be translated, and the pictures are shared with the other languages.
+
 ## What's still in English
 
-- **Buttons and menus** such as Check, Continue and Read and listen. Lesson content is translated,
-  but the app's own labels aren't. That's a good next project: move them into one file per language.
-- **No Key Words for English.** It would need each word translated, using your Translate quota.
+Buttons and menus, such as Check, Continue and Read and listen. The lessons themselves are
+translated, but the app's own labels aren't. That would make a good next project: move them into
+one file per language.
 
 ## Practice ideas
 

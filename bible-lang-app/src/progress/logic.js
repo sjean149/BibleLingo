@@ -107,7 +107,6 @@ export function resetProgress(state, now) {
 }
 
 // Which of the steps exist for this level (a level only has what the data provides), in STEPS order.
-// The server still sends vocab_lesson_id for older app builds; this app ignores it.
 export function availableSteps(level) {
   const out = [];
   if (level.practice_lesson_id) out.push('lesson');

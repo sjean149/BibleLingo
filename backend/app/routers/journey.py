@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.models import Book, Chapter, Lesson, Verse
-from app.services.journey import ENGLISH_ORDERS, PRACTICE_ORDER, VOCAB_ORDER, build_journey
+from app.services.journey import ENGLISH_ORDERS, PRACTICE_ORDER, build_journey
 
 router = APIRouter(tags=["journey"])
 
@@ -14,7 +14,6 @@ router = APIRouter(tags=["journey"])
 class LevelOut(BaseModel):
     chapter_id: int
     chapter_number: int
-    vocab_lesson_id: Optional[int]
     practice_lesson_id: Optional[int]
     has_text: bool
 
@@ -37,7 +36,7 @@ class JourneyOut(BaseModel):
 @router.get("/journey", response_model=JourneyOut)
 def get_journey(lang: str = "fr", base: Optional[str] = None, db: Session = Depends(get_db)):
     """
-    Every book (unit) with its chapters (levels) and the ids of each level's three steps.
+    Every book (unit) with its chapters (levels): each level's lesson id and whether it has text to read.
     base: the language an English learner speaks ("es" or "fr"), which picks their lessons.
     """
     if lang not in ("fr", "es", "en"):
@@ -49,7 +48,7 @@ def get_journey(lang: str = "fr", base: Optional[str] = None, db: Session = Depe
     chapters = db.query(Chapter).all()
     lessons = (
         db.query(Lesson)
-        .filter(Lesson.lang == lang, Lesson.order.in_([VOCAB_ORDER, practice_order]))
+        .filter(Lesson.lang == lang, Lesson.order == practice_order)
         .all()
     )
     text_ids = {row[0] for row in db.query(Verse.chapter_id).filter(Verse.lang == lang).distinct().all()}

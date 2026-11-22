@@ -1,5 +1,5 @@
 """
-Builds the vocabulary files used by the "Key Words" step of every chapter.
+Builds the vocabulary files whose words open every chapter's lesson (with pictures).
 
 For each chapter and language it:
   1. reads the chapter's verses from the database,
@@ -344,9 +344,9 @@ def main():
                     entries = usable_translations(candidates, translator.many(lang, words) if words else {}, args.per_chapter)
                     set_entries(files[lang], book.name, ch.chapter_number, entries)
                     built += 1
-                    if len(entries) < 5:
+                    if len(entries) < 4:
                         short += 1
-                        print(f"  {label}: only {len(entries)} usable words (too few for a Key Words lesson)")
+                        print(f"  {label}: only {len(entries)} usable words (the lesson needs at least 4 for its word questions)")
                     else:
                         print(f"  {label}: {len(entries)} words")
                     if images and not images.full:
@@ -360,7 +360,7 @@ def main():
     if args.dry_run:
         print("\nDry run: nothing written, no Google or Cloudflare calls made.")
         return
-    print(f"\nBuilt {built} chapter word lists ({short} with fewer than 5 words), skipped {skipped} already in the files.")
+    print(f"\nBuilt {built} chapter word lists ({short} with fewer than 4 words), skipped {skipped} already in the files.")
     print(f"Google Translate characters used this run: {translator.used}")
     if images:
         print(f"Pictures drawn this run: {images.made} (failed: {images.failed}); "

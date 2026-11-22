@@ -58,6 +58,8 @@ LANG_NAMES = {"fr": "French", "es": "Spanish", "en": "English"}
 # importer, this script and the API all agree on them.
 from app.services.bible_import import local_book_name  # noqa: E402
 from app.services.journey import ENGLISH_ORDERS, PRACTICE_ORDER  # noqa: E402
+
+OLD_KEY_WORDS_ORDER = 90  # the retired Key Words lessons; `--replace` deletes them
 from app.services.vocab_store import entries_for, load_vocab  # noqa: E402
 from app import grammar_en, grammar_es, grammar_fr  # noqa: E402
 
@@ -642,7 +644,8 @@ def main():
     from sqlalchemy import inspect
 
     from app.database import SessionLocal
-    from app.models import Book, Chapter, Exercise, ExerciseType, LanguageCode, Lesson, LessonType, Verse, VocabImage
+    from app.models import (Book, Chapter, Exercise, ExerciseType, LanguageCode, Lesson, LessonType, UserProgress,
+                            Verse, VocabImage)
 
     db = SessionLocal()
     # English lessons use the French and Spanish word lists too (turned round), so load both.
@@ -671,11 +674,26 @@ def main():
     made = skipped = 0
     sample = None
 
+    # The old Key Words lessons (their own step on the path, now part of the lesson step).
+    # --replace deletes them for the chosen books; otherwise they are only counted.
+    chapter_ids = [c.id for c in db.query(Chapter.id).filter(Chapter.book_id.in_([b.id for b in books]))]
+    old_key_words = db.query(Lesson).filter(Lesson.order == OLD_KEY_WORDS_ORDER,
+                                            Lesson.chapter_id.in_(chapter_ids)).all()
+    if old_key_words and args.replace and not args.dry_run:
+        old_ids = [lesson.id for lesson in old_key_words]
+        db.query(UserProgress).filter(UserProgress.lesson_id.in_(old_ids)).delete(synchronize_session=False)
+        db.query(Exercise).filter(Exercise.lesson_id.in_(old_ids)).delete(synchronize_session=False)
+        db.query(Lesson).filter(Lesson.id.in_(old_ids)).delete(synchronize_session=False)
+        db.commit()
+        print(f"Deleted {len(old_ids)} old Key Words lessons.")
+    elif old_key_words:
+        print(f"{len(old_key_words)} old Key Words lessons are still in the database "
+              f"({'a real run with ' if args.dry_run else ''}--replace deletes them).")
+
     def save(chapter, lang, order, title, ltype, exercises):
         nonlocal made, skipped, sample
         # Generated lessons use order PRACTICE_ORDER (or ENGLISH_ORDERS), and the hand-written ones use
-        # small numbers. (Order 90 was the old Key Words lesson; those rows are no longer made or shown.) Matching on order, not title, means renaming a
-        # title later never creates duplicates.
+        # small numbers. Matching on order, not title, means renaming a title later never creates duplicates.
         existing = db.query(Lesson).filter(
             Lesson.chapter_id == chapter.id, Lesson.lang == LanguageCode(lang), Lesson.order == order
         ).first()
