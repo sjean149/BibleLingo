@@ -1,4 +1,4 @@
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { speak } from './SpeakerButton';
 import { Mascot } from './Character';
@@ -19,7 +19,9 @@ const HELPER = {
 //   { kind: 'rule' | 'example' | 'tip', title, body, examples: [{ target, native }], label?,
 //     rule_title?, verse?: { text, translation, ref, highlight: [start, end] } }
 // A 'tip' is a one-line reminder of the rule; the others have a helper with a speech bubble.
-export default function TeachBlock({ teach, lang }) {
+// compact: just the label and the examples (no title or speech bubble), for a question that
+// needs the room, like four picture cards that have to fit on one screen.
+export default function TeachBlock({ teach, lang, compact = false }) {
   const { kind = 'rule', title, body, examples = [], verse, rule_title } = teach;
 
   if (kind === 'tip') {
@@ -36,21 +38,29 @@ export default function TeachBlock({ teach, lang }) {
 
   const label = teach.label ?? KIND_LABEL[kind] ?? 'LEARN'; // lessons in the learner's language bring their own
   return (
-    <View style={styles.wrap}>
+    <View style={[styles.wrap, compact && styles.wrapCompact]}>
       <Text style={styles.kind}>
         {label}
         {rule_title && rule_title !== title ? <Text style={styles.ruleTitle}>{`  ·  ${rule_title}`}</Text> : null}
       </Text>
       {/* "In this chapter" would only repeat the label. */}
-      {title && title.toUpperCase() !== label ? <Text style={styles.title}>{title}</Text> : null}
+      {!compact && title && title.toUpperCase() !== label ? <Text style={styles.title}>{title}</Text> : null}
 
-      {body ? (
+      {body && !compact ? (
         <Mascot name={HELPER[kind] ?? 'paul'} size={64}>
           <Text style={styles.body}>{body}</Text>
         </Mascot>
       ) : null}
 
-      {examples.length > 0 && (
+      {examples.length > 0 && compact ? (
+        // One row that scrolls sideways, so the words take a single line of the screen.
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.examplesRow}>
+          {examples.map((ex) => (
+            <ExampleChip key={ex.target} ex={ex} lang={lang} />
+          ))}
+        </ScrollView>
+      ) : null}
+      {examples.length > 0 && !compact && (
         <View style={styles.examples}>
           {examples.map((ex) => (
             <Pressable
@@ -70,6 +80,21 @@ export default function TeachBlock({ teach, lang }) {
 
       {verse ? <VerseBlock verse={verse} lang={lang} /> : null}
     </View>
+  );
+}
+
+// One example word: tap it to hear it.
+function ExampleChip({ ex, lang }) {
+  return (
+    <Pressable
+      onPress={() => speak(ex.target, lang)}
+      accessibilityRole="button"
+      accessibilityLabel={`${ex.target}, ${ex.native}. Tap to hear it`}
+      style={({ pressed }) => [styles.example, pressed && { opacity: 0.8 }]}
+    >
+      <Text style={styles.exampleTarget}>{ex.target}</Text>
+      {ex.native ? <Text style={styles.exampleNative}>{ex.native}</Text> : null}
+    </Pressable>
   );
 }
 
@@ -105,11 +130,13 @@ const styles = StyleSheet.create({
     borderBottomWidth: 2,
     borderBottomColor: colors.line,
   },
+  wrapCompact: { gap: 8, paddingBottom: 12, marginBottom: 12 },
   kind: { fontSize: 12, fontWeight: '800', letterSpacing: 1, color: colors.lapis },
   ruleTitle: { fontWeight: '600', letterSpacing: 0, color: colors.muted },
   title: { fontSize: 21, fontWeight: '800', color: colors.ink },
   body: { fontSize: 15, lineHeight: 21, color: colors.ink },
   examples: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  examplesRow: { flexDirection: 'row', gap: 8 },
   example: {
     paddingVertical: 6,
     paddingHorizontal: 10,

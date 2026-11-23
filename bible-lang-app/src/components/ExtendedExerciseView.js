@@ -14,7 +14,8 @@ export default function ExtendedExerciseView(props) {
   if (!teach) return <Question {...props} />;
   return (
     <View>
-      <TeachBlock teach={teach} lang={props.lang} />
+      {/* Picture cards need the room to fit on one screen, so their teaching is kept short. */}
+      <TeachBlock teach={teach} lang={props.lang} compact={!!props.exercise.prompt?.images} />
       <Question {...props} />
     </View>
   );
