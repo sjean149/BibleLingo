@@ -206,6 +206,9 @@ def generate_image(prompt):
             raise SystemExit(f"Cloudflare refused the token ({err.code}). Check CLOUDFLARE_API_TOKEN. {detail}")
         if '"code":8007' in detail.replace(" ", ""):
             raise ContentRefused("Cloudflare's content filter refused the prompt")
+        if err.code == 429 and "daily free allocation" in detail:
+            raise SystemExit("Cloudflare's free daily allowance (10,000 neurons) is used up. Everything drawn so far "
+                             "is saved; run the same command tomorrow to carry on.")
         raise RuntimeError(f"Cloudflare error {err.code}: {detail}")
     data = json.loads(body.decode("utf-8"))
     if not data.get("success", True) or not (data.get("result") or {}).get("image"):
