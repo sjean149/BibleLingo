@@ -34,6 +34,7 @@ import base64
 import hashlib
 import json
 import re
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -249,6 +250,22 @@ def upload_image(name, jpeg):
     return public_url(IMAGE_BUCKET, name)
 
 
+def with_network_retries(label, action, tries=4):
+    """
+    Run action(), trying again when the connection itself fails: a dropped or reset connection,
+    a timeout, or a garbled secure connection (ssl.SSLError, e.g. "bad record mac"). These are
+    all OSError. An answer from the server (HTTPError) is not retried here.
+    """
+    for attempt in range(1, tries + 1):
+        try:
+            return action()
+        except OSError as err:
+            if isinstance(err, urllib.error.HTTPError) or attempt == tries:
+                raise
+            print(f"    {label}: connection problem ({type(err).__name__}); trying again in {5 * attempt} s")
+            time.sleep(5 * attempt)
+
+
 class ImageMaker:
     """Draws, uploads and records the pictures for one run, skipping meanings that already have one."""
 
@@ -288,14 +305,14 @@ class ImageMaker:
                 ensure_image_bucket()
                 self._bucket_ready = True
             try:
-                jpeg, prompt = self.draw(meaning)
-                url = upload_image(image_file_name(meaning), jpeg)
+                jpeg, prompt = with_network_retries(meaning, lambda: self.draw(meaning))
+                url = with_network_retries(meaning, lambda: upload_image(image_file_name(meaning), jpeg))
             except ContentRefused:
                 # Not a real error: this word just won't have a picture. Never stops the run.
                 self.refused.add(meaning)
                 print(f"    no picture for '{meaning}': Cloudflare's content filter refused it twice")
                 continue
-            except RuntimeError as err:  # one bad picture shouldn't stop the run...
+            except (RuntimeError, OSError) as err:  # one bad picture shouldn't stop the run...
                 self.failed += 1
                 self.errors_in_a_row += 1
                 print(f"    picture for '{meaning}' FAILED: {err}")
