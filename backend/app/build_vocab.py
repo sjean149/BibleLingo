@@ -166,6 +166,17 @@ def image_prompt(meaning):
             "soft colours, plain light background, no text, no letters, no words")
 
 
+def fallback_prompt(meaning):
+    """Shorter wording, tried once when Cloudflare's content filter refuses image_prompt.
+    The filter wrongly refuses everyday words ("bread", "says") now and then, and different
+    wording usually gets through."""
+    return f"{meaning}, children's book illustration"
+
+
+class ContentRefused(RuntimeError):
+    """Cloudflare's content filter refused the prompt (its error code 8007)."""
+
+
 def image_file_name(meaning):
     """'the one' -> 'the-one-1a2b3c.jpg'. Safe in a URL; the short hash keeps every meaning distinct."""
     slug = re.sub(r"[^a-z0-9]+", "-", strip_accents(meaning).lower()).strip("-")[:60] or "word"
@@ -193,6 +204,8 @@ def generate_image(prompt):
         detail = err.read().decode("utf-8", "replace")[:300]
         if err.code in (401, 403):
             raise SystemExit(f"Cloudflare refused the token ({err.code}). Check CLOUDFLARE_API_TOKEN. {detail}")
+        if '"code":8007' in detail.replace(" ", ""):
+            raise ContentRefused("Cloudflare's content filter refused the prompt")
         raise RuntimeError(f"Cloudflare error {err.code}: {detail}")
     data = json.loads(body.decode("utf-8"))
     if not data.get("success", True) or not (data.get("result") or {}).get("image"):
@@ -244,15 +257,26 @@ class ImageMaker:
         self.max_images = max_images
         self.have = {row.meaning: row.image_url for row in db.query(VocabImage)}
         self.made = self.failed = 0
+        self.refused = set()  # meanings the content filter refused twice; not asked again this run
+        self.errors_in_a_row = 0
         self.full = False
         self._bucket_ready = False
+
+    def draw(self, meaning):
+        """(jpeg, prompt). On a content-filter refusal, tries the shorter wording once."""
+        prompt = image_prompt(meaning)
+        try:
+            return generate_image(prompt), prompt
+        except ContentRefused:
+            prompt = fallback_prompt(meaning)
+            return generate_image(prompt), prompt
 
     def add(self, entries):
         from app.models import VocabImage
 
         for entry in entries:
             meaning = vocab_meaning(entry)  # the same key generate_lessons looks pictures up by
-            if not meaning or meaning in self.have:
+            if not meaning or meaning in self.have or meaning in self.refused:
                 continue
             if self.made >= self.max_images:
                 self.full = True
@@ -260,15 +284,22 @@ class ImageMaker:
             if not self._bucket_ready:
                 ensure_image_bucket()
                 self._bucket_ready = True
-            prompt = image_prompt(meaning)
             try:
-                url = upload_image(image_file_name(meaning), generate_image(prompt))
-            except RuntimeError as err:  # one bad picture shouldn't stop the run
-                self.failed += 1
-                print(f"    picture for '{meaning}' FAILED: {err}")
-                if self.failed >= 5:
-                    raise SystemExit("5 pictures failed; stopping. Fix the problem above and run again.")
+                jpeg, prompt = self.draw(meaning)
+                url = upload_image(image_file_name(meaning), jpeg)
+            except ContentRefused:
+                # Not a real error: this word just won't have a picture. Never stops the run.
+                self.refused.add(meaning)
+                print(f"    no picture for '{meaning}': Cloudflare's content filter refused it twice")
                 continue
+            except RuntimeError as err:  # one bad picture shouldn't stop the run...
+                self.failed += 1
+                self.errors_in_a_row += 1
+                print(f"    picture for '{meaning}' FAILED: {err}")
+                if self.errors_in_a_row >= 5:  # ...but five in a row means something is wrong
+                    raise SystemExit("5 pictures in a row failed; stopping. Fix the problem above and run again.")
+                continue
+            self.errors_in_a_row = 0
             self.db.add(VocabImage(meaning=meaning, image_url=url, prompt=prompt))
             self.db.commit()  # saved one by one, so an interruption keeps what was made
             self.have[meaning] = url
@@ -363,8 +394,10 @@ def main():
     print(f"\nBuilt {built} chapter word lists ({short} with fewer than 4 words), skipped {skipped} already in the files.")
     print(f"Google Translate characters used this run: {translator.used}")
     if images:
-        print(f"Pictures drawn this run: {images.made} (failed: {images.failed}); "
-              f"{len(images.have)} words have a picture in total.")
+        print(f"Pictures drawn this run: {images.made} (failed: {images.failed}, refused by Cloudflare's "
+              f"filter: {len(images.refused)}); {len(images.have)} words have a picture in total.")
+        if images.refused:
+            print("  No picture for: " + ", ".join(sorted(images.refused)))
         if images.full:
             print(f"Stopped drawing at --max-images {args.max_images}. Run the same command again for the rest.")
     print("Files are in backend/app/vocab_data/. Next: python -m app.generate_lessons --replace")
